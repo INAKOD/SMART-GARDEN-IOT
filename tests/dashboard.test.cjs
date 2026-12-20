@@ -73,6 +73,19 @@ const response = data => ({
   ok: true, headers: { get: () => "application/json" }, json: async () => data
 });
 
+test("liaison USB et mesures brutes affichées sans simulation", async () => {
+  const app = createApp(async url => response(url.endsWith("status") ? {
+    version: 1, transport: "usb", connected: true, ageMs: 100, sampleCount: 12,
+    soilRaw: 2550, lightRaw: 1200, moisture: 36.1, light: 29.3,
+    temperature: 22.4, humidity: 58.2, state: "disabled"
+  } : { version: 1, samples: [] }));
+  await settle();
+  assert.equal(app.elements.connectionText.textContent, "ESP32 · USB en direct");
+  assert.equal(app.elements["m-soil-note"].textContent, "Valeur brute : 2 550");
+  assert.match(app.elements.liveUpdated.textContent, /Mesure 12/);
+  assert.equal(app.elements.liveUpdated.hidden, false);
+});
+
 test("simulation, navigation et périodes", async () => {
   const app = createApp(); await settle();
   assert.equal(app.elements.connectionText.textContent, "Simulation");
