@@ -1,21 +1,40 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  const formatNumber = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
-  const formatDate = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const timeLabel = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" });
-  const dayLabel = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
-  const stateLabels = {
-    disabled: ["Désactivé", "L’arrosage automatique est désactivé dans le programme de la station.", true],
-    checking: ["Vérification", "La station attend plusieurs mesures valides.", true],
-    sensor_fault: ["Capteur à vérifier", "La mesure du sol est absente ou trop ancienne.", true],
-    actuator_fault: ["Pompe à vérifier", "La minuterie de la pompe est indisponible.", true],
-    tank_low: ["Réservoir bas", "La pompe reste arrêtée tant que le niveau est insuffisant.", true],
-    lockout: ["En pause", "Plusieurs cycles ont eu lieu sans hausse suffisante de l’humidité.", true],
-    watering: ["Arrosage en cours", "La pompe fonctionne pendant un cycle limité.", false],
-    cooldown: ["Pause entre cycles", "La station attend avant un nouvel arrosage.", false],
-    ready: ["En veille", "La station surveille l’humidité du sol.", false]
-  };
+  const languages = globalThis.GardenI18n;
+  const languageKey = "smart-garden-language";
+  const warningStates = new Set(["disabled", "checking", "sensor_fault", "actuator_fault", "tank_low", "lockout"]);
+  let language = "fr", formatNumber, formatDate, timeLabel, dayLabel, dateHeading;
+  let message = null;
+  try {
+    const saved = localStorage.getItem(languageKey);
+    if (Object.hasOwn(languages, saved)) language = saved;
+  } catch (_) {}
+  function t(key, values = {}) {
+    const text = languages[language].text[key] ?? languages.fr.text[key] ?? key;
+    return text.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
+  }
+  function applyLanguage(code, persist = true) {
+    language = Object.hasOwn(languages, code) ? code : "fr";
+    const locale = languages[language].locale;
+    document.documentElement.lang = language;
+    document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
+    document.title = t("pageTitle");
+    $("languageSelect").value = language;
+    formatNumber = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+    formatDate = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    timeLabel = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
+    dayLabel = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" });
+    dateHeading = new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    document.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll("[data-i18n-aria]").forEach(el => el.setAttribute("aria-label", t(el.dataset.i18nAria)));
+    if (persist) { try { localStorage.setItem(languageKey, language); } catch (_) {} }
+    if (status) render();
+  }
+  function setMessage(key, values = {}) {
+    message = { key, values };
+    $("importMessage").textContent = t(key, values);
+  }
   let mode = "demo", baseMode = "demo", status = null, samples = [], period = 24;
   let view = "dashboard", offline = false, polling = false, chartPoints = [], chartScale = null;
   const storageKey = "smart-garden-session-v1";
@@ -36,7 +55,7 @@
     return {
       ...cleanReading(value, finite(value.t) ? value.t : Date.now()),
       autoEnabled: value.autoEnabled === true,
-      state: Object.hasOwn(stateLabels, value.state) ? value.state : "sensor_fault",
+      state: Object.hasOwn(languages.fr.states, value.state) ? value.state : "sensor_fault",
       startMoisture: safeNumber(value.startMoisture, 0, 100),
       stopMoisture: safeNumber(value.stopMoisture, 0, 100),
       maxPumpMs: safeNumber(value.maxPumpMs, 0, 3600000),
@@ -87,10 +106,10 @@
   }
   function parseSession(value) {
     if (!value || value.version !== 1 || !value.status || !Array.isArray(value.samples) || value.samples.length > 2500)
-      throw new Error("Format de fichier invalide.");
+      throw new Error("invalidFile");
     const validTime = t => finite(t) && t >= 1000000000000 && t <= Date.now() + 86400000;
     const rows = value.samples.filter(s => s && validTime(s.t)).map(s => cleanReading(s, s.t)).sort((a, b) => a.t - b.t);
-    if (!rows.length) throw new Error("Aucune mesure datée dans ce fichier.");
+    if (!rows.length) throw new Error("emptyFile");
     return { samples: rows, status: cleanStatus(value.status) };
   }
   function restoreImported() {
@@ -113,29 +132,40 @@
   }
   function duration(ms) {
     if (!finite(ms)) return "—";
-    if (ms >= 60000 && ms % 60000 === 0) return formatNumber.format(ms / 60000) + " min";
-    return formatNumber.format(ms / 1000) + " s";
+    if (ms >= 60000 && ms % 60000 === 0) return formatNumber.format(ms / 60000) + " " + t("minute");
+    return formatNumber.format(ms / 1000) + " " + t("second");
   }
   function renderStatus() {
     if (!status) return;
-    const names = { demo: "Simulation", device: offline ? "Station à vérifier" : "Station connectée", imported: "Session importée" };
-    $("connectionText").textContent = names[mode];
-    $("connection").className = "connection" + (offline ? " offline" : mode === "imported" ? " imported" : "");
-    $("heroTag").textContent = mode === "demo" ? "DÉMONSTRATION" : mode === "imported" ? "SESSION IMPORTÉE" : "JARDIN CONNECTÉ";
-    $("sourceFooter").textContent = mode === "demo" ? "Données simulées" : mode === "imported" ? "Données importées" : "Données de l’ESP32";
+    const names = { demo: "sourceDemo", device: offline ? "sourceOffline" : "sourceDevice", imported: "sourceImported" };
+    $("connectionText").textContent = t(names[mode]);
+    $("connection").className = "source-card" + (offline ? " offline" : mode === "imported" ? " imported" : "");
+    $("sourceFooter").textContent = t(mode === "demo" ? "footerDemo" : mode === "imported" ? "footerImported" : "footerDevice");
     metric("m-soil", status.moisture, "%"); metric("m-temp", status.temperature, "°C");
     metric("m-air", status.humidity, "%"); metric("m-light", status.light, "%");
-    $("m-soil-note").textContent = status.moisture === null ? "Mesure indisponible" : "Niveau relatif";
-    const [label, detail, warning] = stateLabels[status.state] || stateLabels.sensor_fault;
+    $("m-soil-note").textContent = t(status.moisture === null ? "soilMissing" : "relative");
+    $("soilRing").setAttribute("stroke-dashoffset", String(157.08 * (1 - (status.moisture ?? 0) / 100)));
+    const [label, detail] = languages[language].states[status.state] || languages[language].states.sensor_fault;
     $("waterState").textContent = label;
-    $("waterDetail").textContent = offline ? "La station ne répond pas ou sa mesure est ancienne." : detail;
-    document.querySelector(".irrigation-status").classList.toggle("warning", warning || offline);
+    $("waterDetail").textContent = offline ? t("offlineDetail") : detail;
+    document.querySelector(".irrigation-status").classList.toggle("warning", warningStates.has(status.state) || offline);
     $("startThreshold").textContent = finite(status.startMoisture) ? formatNumber.format(status.startMoisture) + " %" : "—";
-    $("tankState").textContent = status.tankOk === null ? "Non mesuré" : status.tankOk ? "Suffisant" : "Bas";
+    $("tankState").textContent = t(status.tankOk === null ? "tankUnknown" : status.tankOk ? "tankFull" : "tankLow");
     $("settingStart").textContent = $("startThreshold").textContent;
     $("settingStop").textContent = finite(status.stopMoisture) ? formatNumber.format(status.stopMoisture) + " %" : "—";
     $("settingDuration").textContent = duration(status.maxPumpMs);
     $("settingCooldown").textContent = duration(status.cooldownMs);
+  }
+  function renderSparkline(id, field) {
+    const svg = $(id);
+    svg.replaceChildren();
+    const values = samples.slice(-36).map(s => s[field]).filter(finite);
+    if (values.length < 2) return;
+    const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+    const points = values.map((v, i) => [180 * i / (values.length - 1), max === min ? 14 : 25 - (v - min) / span * 22]);
+    const path = points.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+    svg.append(svgElement("path", { d: path + " L180 28 L0 28 Z", fill: "currentColor", opacity: ".12" }),
+      svgElement("path", { d: path, fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
   }
   function svgElement(tag, attrs, text) {
     const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -166,7 +196,7 @@
     for (let i = 0; i <= 4; i++) {
       const value = low + (high - low) * i / 4, yy = y(value);
       svg.append(svgElement("line", { x1: L, x2: R, y1: yy, y2: yy, stroke: "#e2e9df", "stroke-dasharray": i ? "3 4" : "0" }));
-      svg.append(svgElement("text", { x: L - 8, y: yy + 4, "text-anchor": "end", fill: "#718074", "font-size": 11 }, Math.round(value) + "%"));
+      svg.append(svgElement("text", { x: L - 8, y: yy + 4, "text-anchor": "end", fill: "#718074", "font-size": 11 }, formatNumber.format(Math.round(value)) + "%"));
     }
     for (let i = 0; i <= 4; i++) {
       const t = start + (end - start) * i / 4;
@@ -189,9 +219,9 @@
       svg.append(svgElement("circle", { cx: last.x, cy: last.y, r: 4, fill: "#49865e", stroke: "white", "stroke-width": 2 }));
       svg.append(svgElement("circle", { id: "chartMarker", cx: 0, cy: 0, r: 5, fill: "#285c3c", stroke: "white", "stroke-width": 2, visibility: "hidden" }));
     } else {
-      svg.append(svgElement("text", { x: 310, y: 100, "text-anchor": "middle", fill: "#68786d", "font-size": 14 }, "Aucune mesure sur cette période"));
+      svg.append(svgElement("text", { x: 310, y: 100, "text-anchor": "middle", fill: "#68786d", "font-size": 14 }, t("chartEmpty")));
     }
-    $("chartNote").textContent = count + (count === 1 ? " mesure" : " mesures");
+    $("chartNote").textContent = t("chartCount", { n: formatNumber.format(count) });
   }
   function renderHistory() {
     const body = $("historyRows"); body.replaceChildren();
@@ -207,8 +237,12 @@
   }
   function render() {
     renderStatus(); renderChart();
+    renderSparkline("spark-temp", "temperature");
+    renderSparkline("spark-air", "humidity");
+    renderSparkline("spark-light", "light");
     if (view === "history") renderHistory();
-    $("today").textContent = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date());
+    $("today").textContent = dateHeading.format(new Date());
+    if (message) $("importMessage").textContent = t(message.key, message.values);
     document.querySelectorAll("[data-period]").forEach(b => {
       const active = Number(b.dataset.period) === period;
       b.classList.toggle("selected", active); b.setAttribute("aria-pressed", String(active));
@@ -216,9 +250,7 @@
   }
   function showView(name) {
     view = name;
-    const titles = { dashboard: "Tableau de bord", history: "Historique", settings: "Paramètres" };
-    Object.keys(titles).forEach(key => { $(key).hidden = key !== name; });
-    $("crumb").textContent = titles[name];
+    ["dashboard", "history", "settings"].forEach(key => { $(key).hidden = key !== name; });
     document.querySelectorAll("[data-view]").forEach(b => {
       const active = b.dataset.view === name; b.classList.toggle("active", active);
       if (active) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -227,9 +259,9 @@
     if (name === "dashboard") renderChart();
   }
   document.querySelectorAll("[data-view]").forEach(b => {
-    b.setAttribute("aria-label", b.textContent.trim());
     b.addEventListener("click", () => showView(b.dataset.view));
   });
+  $("languageSelect").addEventListener("change", event => applyLanguage(event.target.value));
   document.querySelectorAll("[data-period]").forEach(b => b.addEventListener("click", () => { period = Number(b.dataset.period); render(); }));
   $("chart").addEventListener("pointermove", event => {
     if (!chartPoints.length || !chartScale) return;
@@ -256,13 +288,16 @@
   $("importFile").addEventListener("change", async event => {
     const file = event.target.files[0]; if (!file) return;
     try {
-      if (file.size > 2000000) throw new Error("Fichier trop volumineux.");
+      if (file.size > 2000000) throw new Error("tooLarge");
       const parsed = parseSession(JSON.parse(await file.text()));
       samples = parsed.samples; status = parsed.status; mode = "imported"; offline = false; period = 24;
       try { localStorage.setItem(storageKey, JSON.stringify({ version: 1, status, samples })); } catch (_) {}
-      $("importMessage").textContent = "Session importée. " + samples.length + " mesures disponibles.";
+      setMessage("importSuccess", { n: formatNumber.format(samples.length) });
       render(); showView("dashboard");
-    } catch (error) { $("importMessage").textContent = error.message || "Import impossible."; }
+    } catch (error) {
+      const key = ["invalidFile", "tooLarge", "emptyFile"].includes(error.message) ? error.message : "importFailed";
+      setMessage(key);
+    }
     event.target.value = "";
   });
   $("resetSource").addEventListener("click", async () => {
@@ -270,7 +305,7 @@
     mode = baseMode; offline = false; samples = []; period = mode === "device" ? 1 : 24;
     if (mode === "device") { try { await readDevice(); } catch (_) { offline = true; } }
     else loadDemo();
-    $("importMessage").textContent = "Source initiale rétablie."; render();
+    setMessage("resetSuccess"); render();
   });
   async function initialize() {
     try { await readDevice(); mode = baseMode = "device"; period = 1; }
@@ -286,5 +321,6 @@
       finally { polling = false; render(); }
     }, 15000);
   }
+  applyLanguage(language, false);
   initialize();
 })();
