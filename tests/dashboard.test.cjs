@@ -5,6 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const root = path.resolve(__dirname, "..");
 const script = fs.readFileSync(path.join(root, "data/app.js"), "utf8");
+const translations = fs.readFileSync(path.join(root, "data/i18n.js"), "utf8");
 const html = fs.readFileSync(path.join(root, "data/index.html"), "utf8");
 
 class Element {
@@ -36,10 +37,20 @@ function createApp(fetcher = async () => { throw new Error("offline"); }) {
   });
   const irrigation = new Element();
   const store = new Map();
+  const translated = [...html.matchAll(/data-i18n="([^"]+)"/g)].map(match => {
+    const element = new Element(); element.dataset.i18n = match[1]; return element;
+  });
+  const translatedAria = [...html.matchAll(/data-i18n-aria="([^"]+)"/g)].map(match => {
+    const element = new Element(); element.dataset.i18nAria = match[1]; return element;
+  });
   const document = {
+    documentElement: {}, title: "",
     getElementById: id => elements[id],
     querySelector: () => irrigation,
-    querySelectorAll: selector => selector === "[data-view]" ? nav : periods,
+    querySelectorAll: selector => ({
+      "[data-view]": nav, "[data-period]": periods,
+      "[data-i18n]": translated, "[data-i18n-aria]": translatedAria
+    })[selector] || [],
     createElement: tag => new Element(tag),
     createElementNS: (_, tag) => new Element(tag),
     createTextNode: text => ({ textContent: text })
@@ -53,8 +64,9 @@ function createApp(fetcher = async () => { throw new Error("offline"); }) {
       removeItem: key => store.delete(key)
     }
   };
+  vm.runInNewContext(translations, context);
   vm.runInNewContext(script, context);
-  return { elements, nav, periods, store };
+  return { elements, nav, periods, store, document, translated, translatedAria };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const response = data => ({
@@ -68,8 +80,35 @@ test("simulation, navigation et périodes", async () => {
   await app.periods[2].fire("click");
   assert.equal(app.periods[2].attributes["aria-pressed"], "true");
   await app.nav[1].fire("click");
-  assert.equal(app.elements.crumb.textContent, "Historique");
+  assert.equal(app.elements.history.hidden, false);
+  assert.equal(app.elements.dashboard.hidden, true);
   assert.equal(app.elements.historyRows.children.length, 100);
+});
+
+test("les quatre langues couvrent les textes et l’arabe passe en RTL", async () => {
+  const app = createApp(); await settle();
+  for (const [code, title, source] of [
+    ["tr", "Bahçeniz bir bakışta.", "Simülasyon"],
+    ["en", "Your garden at a glance.", "Simulation"],
+    ["ar", "حديقتك بنظرة واحدة.", "محاكاة"],
+    ["fr", "Votre jardin en un regard.", "Simulation"]
+  ]) {
+    await app.elements.languageSelect.fire("change", { target: { value: code } });
+    assert.equal(app.document.documentElement.lang, code);
+    assert.equal(app.document.documentElement.dir, code === "ar" ? "rtl" : "ltr");
+    assert.equal(app.translated.find(el => el.dataset.i18n === "heroTitle").textContent, title);
+    assert.equal(app.elements.connectionText.textContent, source);
+    assert.equal(app.store.get("smart-garden-language"), code);
+  }
+  const dictionaries = {};
+  vm.runInNewContext(translations, dictionaries);
+  const languages = dictionaries.GardenI18n;
+  for (const entry of Object.values(languages)) {
+    for (const key of Object.keys(languages.fr.text)) assert.ok(entry.text[key], key);
+    for (const key of Object.keys(languages.fr.states)) assert.equal(entry.states[key].length, 2, key);
+    for (const element of app.translated) assert.ok(entry.text[element.dataset.i18n], element.dataset.i18n);
+    for (const element of app.translatedAria) assert.ok(entry.text[element.dataset.i18nAria], element.dataset.i18nAria);
+  }
 });
 
 test("station locale et import d’une session", async () => {
