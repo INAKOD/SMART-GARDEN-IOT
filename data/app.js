@@ -37,6 +37,7 @@
   }
   let mode = "demo", baseMode = "demo", status = null, samples = [], period = 24;
   let view = "dashboard", offline = false, polling = false, chartPoints = [], chartScale = null;
+  let usbInfo = null;
   const storageKey = "smart-garden-session-v1";
 
   function finite(value) { return typeof value === "number" && Number.isFinite(value); }
@@ -94,7 +95,11 @@
     if (!finite(raw.ageMs)) throw new Error("Mesure inconnue");
     const now = Date.now();
     status = cleanStatus({ ...raw, t: now - raw.ageMs });
-    offline = raw.ageMs > 10000;
+    usbInfo = raw.transport === "usb" ? {
+      count: safeNumber(raw.sampleCount, 0, Number.MAX_SAFE_INTEGER),
+      soilRaw: safeNumber(raw.soilRaw, 0, 4095), lightRaw: safeNumber(raw.lightRaw, 0, 4095)
+    } : null;
+    offline = raw.ageMs > 10000 || raw.connected === false;
     try {
       const history = await getJson("/api/history");
       if (!Array.isArray(history.samples)) throw new Error("Historique inconnu");
@@ -137,13 +142,20 @@
   }
   function renderStatus() {
     if (!status) return;
-    const names = { demo: "sourceDemo", device: offline ? "sourceOffline" : "sourceDevice", imported: "sourceImported" };
+    const usb = mode === "device" && usbInfo !== null;
+    const names = { demo: "sourceDemo", device: offline ? "sourceOffline" : usb ? "sourceUsb" : "sourceDevice", imported: "sourceImported" };
     $("connectionText").textContent = t(names[mode]);
+    $("liveUpdated").hidden = !usb;
+    if (usb) {
+      const time = new Intl.DateTimeFormat(languages[language].locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(status.t);
+      $("liveUpdated").textContent = offline ? t("liveWaiting") : t("liveUpdated", { n: formatNumber.format(usbInfo.count ?? 0), time });
+    }
     $("connection").className = "source-card" + (offline ? " offline" : mode === "imported" ? " imported" : "");
     $("sourceFooter").textContent = t(mode === "demo" ? "footerDemo" : mode === "imported" ? "footerImported" : "footerDevice");
     metric("m-soil", status.moisture, "%"); metric("m-temp", status.temperature, "°C");
     metric("m-air", status.humidity, "%"); metric("m-light", status.light, "%");
-    $("m-soil-note").textContent = t(status.moisture === null ? "soilMissing" : "relative");
+    $("m-soil-note").textContent = usb && usbInfo.soilRaw !== null ? t("rawValue", { n: formatNumber.format(usbInfo.soilRaw) }) : t(status.moisture === null ? "soilMissing" : "relative");
+    $("m-light-note").textContent = usb && usbInfo.lightRaw !== null ? t("rawValue", { n: formatNumber.format(usbInfo.lightRaw) }) : t("lightNote");
     $("soilRing").setAttribute("stroke-dashoffset", String(157.08 * (1 - (status.moisture ?? 0) / 100)));
     const [label, detail] = languages[language].states[status.state] || languages[language].states.sensor_fault;
     $("waterState").textContent = label;
@@ -311,15 +323,18 @@
     try { await readDevice(); mode = baseMode = "device"; period = 1; }
     catch (_) { mode = baseMode = "demo"; loadDemo(); restoreImported(); }
     render();
+    let lastPoll = Date.now();
     setInterval(async () => {
       if (polling || mode === "imported") return;
+      if (!(mode === "device" && usbInfo) && Date.now() - lastPoll < 15000) return;
+      lastPoll = Date.now();
       polling = true;
       try {
         if (mode === "device") { await readDevice(); }
         else loadDemo();
       } catch (_) { offline = true; }
       finally { polling = false; render(); }
-    }, 15000);
+    }, 3000);
   }
   applyLanguage(language, false);
   initialize();

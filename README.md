@@ -1,6 +1,6 @@
 # Smart Garden IoT 🌱
 
-Station de jardin sur ESP32 avec capteurs, arrosage automatique local et tableau de bord en français. Le tableau de bord est également prévu pour un hébergement sur Vercel.
+Station de jardin sur ESP32 avec capteurs, arrosage automatique local et tableau de bord en français, turc, anglais et arabe. Le tableau de bord est également prévu pour un hébergement sur Vercel.
 
 ## Ce qui est inclus
 
@@ -27,6 +27,8 @@ ESP32 DevKit classique, sonde capacitive d’humidité du sol, DHT22, module de 
 Les entrées analogiques de l’ESP32 doivent rester dans leur plage de tension admissible. Alimenter la pompe avec une alimentation adaptée et utiliser un module de commande approprié avec protection pour charge inductive. Ne jamais brancher une pompe directement sur une broche de l’ESP32. Vérifier le câblage et la polarité du relais avant d’alimenter la pompe. Les installations avec secteur nécessitent un professionnel qualifié.
 
 ## Démarrer avec PlatformIO
+
+Pour commencer avec les trois capteurs seuls, suivre le [guide de branchement et de test](docs/test-capteurs.md). L’environnement `esp32-sensors` affiche les mesures sur le moniteur série sans commander la pompe.
 
 1. Installer PlatformIO dans VS Code et ouvrir le dossier du projet.
 2. Copier `include/config.local.example.h` vers `include/config.local.h`, puis renseigner le nom et le mot de passe du Wi-Fi. Ce fichier local est ignoré par Git.

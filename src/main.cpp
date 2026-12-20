@@ -150,7 +150,16 @@ void setup() {
   server.on("/api/status", HTTP_GET, sendStatus);
   server.on("/api/history", HTTP_GET, sendHistory);
   if (LittleFS.begin(false)) {
-    server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
+    server.on("/", HTTP_GET, []() {
+      File index = LittleFS.open("/index.html", "r");
+      if (!index || index.isDirectory()) {
+        server.send(503, "text/plain", "Exécuter uploadfs.");
+        return;
+      }
+      server.streamFile(index, "text/html");
+      index.close();
+    });
+    server.serveStatic("/", LittleFS, "/");
   } else {
     Serial.println("Fichiers web absents. Exécuter uploadfs avec PlatformIO.");
     server.on("/", HTTP_GET, []() { server.send(503, "text/plain", "Exécuter uploadfs."); });
